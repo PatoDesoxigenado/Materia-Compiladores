@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<structure>
+  <type>grammar</type>
+  <production>
+    <left>S</left>
+    <right>a[A]T</right>
+  </production>
+  <production>
+    <left>T</left>
+    <right>[A]T</right>
+  </production>
+  <production>
+    <left>T</left>
+    <right/>
+  </production>
+  <production>
+    <left>A</left>
+    <right>B</right>
+  </production>
+  <production>
+    <left>A</left>
+    <right>S</right>
+  </production>
+  <production>
+    <left>B</left>
+    <right>CU</right>
+  </production>
+  <production>
+    <left>U</left>
+    <right>:C</right>
+  </production>
+  <production>
+    <left>U</left>
+    <right/>
+  </production>
+  <production>
+    <left>C</left>
+    <right>c</right>
+  </production>
+  <production>
+    <left>C</left>
+    <right/>
+  </production>
+</structure>
