@@ -101,3 +101,41 @@ Como a construção foi colaborativa e iterativa entre os 5 membros, o uso e as 
 * **Correção e Complemento:** Auxílio na identificação de erros de sintaxe/compilação e complemento de trechos de código.
 
 As IAs foram utilizadas estritamente como assistentes de programação, garantindo que os exemplos criados refletissem corretamente o funcionamento da linguagem estudada.
+
+---
+
+## 2ª Unidade — Ponto Extra (Análise Léxica + Sintática LL(1))
+
+Implementação em **Go** (linguagem de origem do seminário Go → Lua) dos dois pontos extras da 2ª unidade em `unidade2-ponto-extra/`, seguindo o fluxo de trabalho colaborativo documentado em [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### Estrutura da 2ª Unidade
+```text
+unidade2-ponto-extra/
+├── go.mod
+├── cmd/compiladores/main.go
+├── docs/
+│   ├── analise-lexica.md
+│   ├── analise-sintatica-ll1.md
+│   └── validacao-ferramentas.md
+└── internal/
+    ├── lexer/
+    │   ├── regex.go
+    │   ├── validator.go
+    │   ├── examples.go
+    │   └── lexer_test.go
+    └── parser/
+        ├── grammar.go
+        ├── ll1_validator.go
+        ├── recursive_descent.go
+        ├── trace.go
+        ├── examples.go
+        └── parser_test.go
+```
+
+### Divisão das Issues (60% / 40%)
+- **`@Alerrandr0z0` (60%):** Issues `#3`, `#4`, `#5`, `#6`, `#7`
+- **`@PatoDesoxigenado` (10%):** Issue `#8`
+- **`@thafine` (10%):** Issue `#9`
+- **`@kelryana` (10%):** Issue `#10`
+- **`@jeaneleon` (10%):** Issue `#11`
+
