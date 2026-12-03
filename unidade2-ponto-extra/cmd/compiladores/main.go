@@ -46,19 +46,7 @@ func runLexica(customInput string) {
 		return
 	}
 
-	samples := []string{
-		"ALVES FILHO, S.",
-		"SOUZA, J. da S e.",
-		"ALVES FILHO, S. et al.",
-		"SILVA, A. B. COSTA NETA, M. C.",
-		"S, J. M.",
-		"Silva, j.",
-		"ALVES FILHO S. et al.",
-		"SILVA, J. SOUZA, M. et al.",
-	}
-	for _, s := range samples {
-		printLexerResult(lexer.Validate(s))
-	}
+	fmt.Print(lexer.FormatDefaultReport())
 }
 
 func printLexerResult(res lexer.Result) {
