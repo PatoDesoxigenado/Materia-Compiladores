@@ -132,10 +132,3 @@ unidade2-ponto-extra/
         └── parser_test.go
 ```
 
-### Divisão das Issues (60% / 40%)
-- **`@Alerrandr0z0` (60%):** Issues `#3`, `#4`, `#5`, `#6`, `#7`
-- **`@PatoDesoxigenado` (10%):** Issue `#8`
-- **`@thafine` (10%):** Issue `#9`
-- **`@kelryana` (10%):** Issue `#10`
-- **`@jeaneleon` (10%):** Issue `#11`
-

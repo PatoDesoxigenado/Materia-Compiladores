@@ -22,13 +22,3 @@ Este guia define o fluxo padrão de trabalho para a equipe no repositório `Pato
    go test -v ./...
    ```
 6. Abra o Pull Request direcionado à `main` e inclua `Closes #<numero-da-issue>` na descrição.
-
-## Divisão de Tarefas (2ª Unidade — Ponto Extra)
-
-| Integrante | GitHub | Fatia | Issues |
-| :--- | :--- | :---: | :--- |
-| Alerrandro Martins | `@Alerrandr0z0` | 60% | #3, #4, #5, #6, #7 |
-| Luiz Fernando | `@PatoDesoxigenado` | 10% | #8 |
-| Thafine Jennifer | `@thafine` | 10% | #9 |
-| Ana Kelry | `@kelryana` | 10% | #10 |
-| Jean Vitor | `@jeaneleon` | 10% | #11 |
