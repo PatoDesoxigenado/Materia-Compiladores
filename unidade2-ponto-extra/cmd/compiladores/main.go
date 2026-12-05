@@ -4,16 +4,18 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/PatoDesoxigenado/Materia-Compiladores/unidade2-ponto-extra/internal/lexer"
 	"github.com/PatoDesoxigenado/Materia-Compiladores/unidade2-ponto-extra/internal/parser"
 )
 
 func main() {
-	mode := flag.String("mode", "all", "Modo de execução: lexica | sintatica | tabela-ll1 | traco | all")
+	mode := flag.String("mode", "all", "Modo de execução: lexica | sintatica | tabela-ll1 | traco | cobertura | all")
 	input := flag.String("input", "", "Cadeia customizada para validar (usada nos modos lexica, sintatica ou traco)")
-	trace := flag.Bool("trace", false, "Exibe os passos da derivação no modo sintatica")
-	format := flag.String("format", "text", "Formato da saída do modo traco: text | markdown")
+	trace := flag.Bool("trace", false, "Exibe os passos (Passo | Regra | Lookahead | Restante | Ação) do descendente recursivo no modo sintatica")
+	format := flag.String("format", "text", "Formato da saída dos modos traco e cobertura: text | markdown")
+	engine := flag.String("engine", "pilha", "Traço do modo traco: pilha (tabela LL(1) com pilha) | recursivo (StepObserver do descendente recursivo)")
 	flag.Parse()
 
 	switch *mode {
@@ -23,12 +25,20 @@ func main() {
 		runTabelaLL1()
 	case "sintatica":
 		runSintatica(*input, *trace)
-	case "traco":
+	case "traco", "cobertura":
 		if *format != "text" && *format != "markdown" {
 			fmt.Fprintf(os.Stderr, "formato inválido %q: use text ou markdown\n", *format)
 			os.Exit(1)
 		}
-		runTraco(*input, *format)
+		if *engine != "pilha" && *engine != "recursivo" {
+			fmt.Fprintf(os.Stderr, "engine inválido %q: use pilha ou recursivo\n", *engine)
+			os.Exit(1)
+		}
+		if *mode == "cobertura" {
+			runCobertura(*format)
+		} else {
+			runTraco(*input, *format, *engine)
+		}
 	case "all":
 		runLexica("")
 		fmt.Println()
@@ -36,7 +46,7 @@ func main() {
 		fmt.Println()
 		runSintatica("", *trace)
 	default:
-		fmt.Fprintf(os.Stderr, "modo inválido %q: use lexica, sintatica, tabela-ll1, traco ou all\n", *mode)
+		fmt.Fprintf(os.Stderr, "modo inválido %q: use lexica, sintatica, tabela-ll1, traco, cobertura ou all\n", *mode)
 		os.Exit(1)
 	}
 }
@@ -92,16 +102,18 @@ func runSintatica(customInput string, showTrace bool) {
 }
 
 func runSingleParse(input string, showTrace bool) {
-	var observer parser.StepObserver
+	var res parser.ParseResult
 	if showTrace {
+		// Consumidor de StepObserver: Passo | Regra | Lookahead | Restante | Ação.
+		tr := parser.TraceRecursive(input)
 		fmt.Printf("\n--- Traço de %q ---\n", input)
-		observer = func(ev parser.StepEvent) {
-			fmt.Printf("  #%02d | NT=%-2s | lookahead=%-2s | restante=%-14s | %s\n",
-				ev.Index, ev.NonTerminal, ev.Lookahead, ev.Remaining, ev.Action)
-		}
+		fmt.Print(tr.FormatText())
+		fmt.Println()
+		res = tr.Result
+	} else {
+		res = parser.Parse(input)
 	}
 
-	res := parser.ParseWithObserver(input, observer)
 	status := "REJEITADA"
 	if res.Accepted {
 		status = "ACEITA   "
@@ -109,10 +121,12 @@ func runSingleParse(input string, showTrace bool) {
 	fmt.Printf("[%s] %-15q (len=%d) -> %s\n", status, res.Input, len(res.Input), res.Message)
 }
 
-// runTraco executa o parser preditivo LL(1) com pilha explícita e imprime o
-// traço passo a passo (Pilha | Entrada | Ação). Sem -input, roda o catálogo de
+// runTraco imprime o traço passo a passo. Com -engine pilha (padrão), usa o
+// parser preditivo com pilha explícita (Pilha | Entrada | Ação); com
+// -engine recursivo, usa o consumidor de StepObserver do descendente recursivo
+// (Passo | Regra | Lookahead | Restante | Ação). Sem -input, roda o catálogo de
 // exemplos válidos e inválidos (incluindo os dois exigidos pelo enunciado).
-func runTraco(customInput, format string) {
+func runTraco(customInput, format, engine string) {
 	examples := parser.DefaultExamples()
 	if customInput != "" {
 		examples = []parser.Example{{Input: customInput, Description: "Cadeia informada via -input."}}
@@ -120,10 +134,14 @@ func runTraco(customInput, format string) {
 
 	analysis := parser.AnalyzeLL1(parser.DefaultGrammar())
 	if format == "text" {
+		title := "TRAÇO DO PARSER LL(1) (PILHA)"
+		if engine == "recursivo" {
+			title = "TRAÇO DO DESCENDENTE RECURSIVO (STEPOBSERVER)"
+		}
 		fmt.Println("========================================")
-		fmt.Println("PONTO EXTRA 2 — TRAÇO DO PARSER LL(1) (PILHA)")
+		fmt.Println("PONTO EXTRA 2 — " + title)
 		fmt.Println("========================================")
-		if !analysis.IsLL1 {
+		if engine == "pilha" && !analysis.IsLL1 {
 			fmt.Println("A gramática não é LL(1); traço indisponível.")
 			return
 		}
@@ -131,25 +149,58 @@ func runTraco(customInput, format string) {
 
 	accepted := 0
 	for i, ex := range examples {
-		res := parser.ParseTraceWith(analysis, ex.Input)
-		if res.Accepted {
+		var (
+			ok       bool
+			markdown string
+			text     string
+			size     int
+		)
+		if engine == "recursivo" {
+			tr := parser.TraceRecursive(ex.Input)
+			ok, size = tr.Result.Accepted, len(tr.Events)
+			markdown, text = tr.FormatExampleMarkdown(i+1, ex), tr.FormatText()
+			if !ok {
+				text += "\n  Resultado: REJEITADA — " + tr.Result.Message + "\n"
+			} else {
+				text += fmt.Sprintf("\n  Resultado: ACEITA em %d passos.\n", size)
+			}
+		} else {
+			res := parser.ParseTraceWith(analysis, ex.Input)
+			ok, size = res.Accepted, len(res.Steps)
+			ex.Valid = ok // o resultado real do parser prevalece sobre o esperado
+			markdown, text = parser.FormatExampleMarkdown(i+1, ex, res), parser.FormatTraceText(res)
+		}
+		if ok {
 			accepted++
 		}
-		ex.Valid = res.Accepted // o resultado real do parser prevalece sobre o esperado
+
 		if format == "markdown" {
 			if i > 0 {
 				fmt.Println()
 			}
-			fmt.Print(parser.FormatExampleMarkdown(i+1, ex, res))
+			fmt.Print(markdown)
 			continue
 		}
-		fmt.Printf("\n--- Exemplo %02d: %q (%d símbolos) ---\n", i+1, ex.Input, len([]rune(res.Cleaned)))
+		fmt.Printf("\n--- Exemplo %02d: %q (%d símbolos) ---\n", i+1, ex.Input, len([]rune(strings.ReplaceAll(ex.Input, " ", ""))))
 		fmt.Printf("  %s\n\n", ex.Description)
-		fmt.Print(parser.FormatTraceText(res))
+		fmt.Print(text)
 	}
 
 	if format == "text" {
 		fmt.Printf("\nResumo: %d aceita(s), %d rejeitada(s) de %d cadeia(s).\n",
 			accepted, len(examples)-accepted, len(examples))
 	}
+}
+
+// runCobertura mostra quais exemplos do catálogo aplicam cada produção.
+func runCobertura(format string) {
+	uses := parser.ProductionCoverage(parser.DefaultGrammar(), parser.DefaultExamples())
+	if format == "markdown" {
+		fmt.Print(parser.FormatCoverageMarkdown(uses))
+		return
+	}
+	fmt.Println("========================================")
+	fmt.Println("PONTO EXTRA 2 — COBERTURA DAS PRODUÇÕES")
+	fmt.Println("========================================")
+	fmt.Print(parser.FormatCoverageText(uses))
 }

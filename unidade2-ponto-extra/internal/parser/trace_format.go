@@ -14,36 +14,56 @@ func padRight(s string, width int) string {
 	return s
 }
 
-// FormatTraceText gera o traço em tabela de texto para o terminal:
-// Passo | Pilha (topo à esquerda) | Entrada restante | Ação.
-func FormatTraceText(res TraceResult) string {
-	var b strings.Builder
-
-	headers := [4]string{"Passo", "Pilha (topo à esquerda)", "Entrada restante", "Ação / Produção"}
-	rows := make([][4]string, len(res.Steps))
-	widths := [4]int{}
+// formatTextTable renderiza uma tabela de texto indentada para o terminal.
+// Todas as colunas, exceto a última, têm largura fixa (a maior célula).
+func formatTextTable(headers []string, rows [][]string) string {
+	widths := make([]int, len(headers))
 	for i, h := range headers {
 		widths[i] = utf8.RuneCountInString(h)
 	}
-	for i, s := range res.Steps {
-		rows[i] = [4]string{fmt.Sprintf("%02d", s.Number), s.StackString(), s.Input, s.Action()}
-		for c := 0; c < 3; c++ { // a última coluna não precisa de largura fixa
-			if n := utf8.RuneCountInString(rows[i][c]); n > widths[c] {
+	for _, r := range rows {
+		for c := 0; c < len(headers)-1; c++ {
+			if n := utf8.RuneCountInString(r[c]); n > widths[c] {
 				widths[c] = n
 			}
 		}
 	}
 
-	line := func(cols [4]string) {
-		fmt.Fprintf(&b, "  %s | %s | %s | %s\n",
-			padRight(cols[0], widths[0]), padRight(cols[1], widths[1]),
-			padRight(cols[2], widths[2]), cols[3])
+	var b strings.Builder
+	line := func(cols []string) {
+		b.WriteString(" ")
+		for c, cell := range cols {
+			if c < len(cols)-1 {
+				b.WriteString(" " + padRight(cell, widths[c]) + " |")
+			} else {
+				b.WriteString(" " + cell + "\n")
+			}
+		}
 	}
 	line(headers)
-	fmt.Fprintf(&b, "  %s\n", strings.Repeat("-", widths[0]+widths[1]+widths[2]+len(headers[3])+9))
+	total := 0
+	for c := 0; c < len(headers)-1; c++ {
+		total += widths[c] + 3
+	}
+	total += utf8.RuneCountInString(headers[len(headers)-1]) + 1
+	fmt.Fprintf(&b, "  %s\n", strings.Repeat("-", total))
 	for _, r := range rows {
 		line(r)
 	}
+	return b.String()
+}
+
+// FormatTraceText gera o traço da pilha em tabela de texto para o terminal:
+// Passo | Pilha (topo à esquerda) | Entrada restante | Ação.
+func FormatTraceText(res TraceResult) string {
+	var b strings.Builder
+
+	rows := make([][]string, len(res.Steps))
+	for i, s := range res.Steps {
+		rows[i] = []string{fmt.Sprintf("%02d", s.Number), s.StackString(), s.Input, s.Action()}
+	}
+	b.WriteString(formatTextTable(
+		[]string{"Passo", "Pilha (topo à esquerda)", "Entrada restante", "Ação / Produção"}, rows))
 
 	if res.Accepted {
 		fmt.Fprintf(&b, "\n  Resultado: ACEITA em %d passos.\n", len(res.Steps))
@@ -75,8 +95,8 @@ func markdownAction(s TraceStep, res TraceResult) string {
 	}
 }
 
-// FormatTraceMarkdownTable gera apenas a tabela Markdown do traço, no mesmo
-// formato usado em 02-analise-sintatica-ll1.md.
+// FormatTraceMarkdownTable gera apenas a tabela Markdown do traço da pilha, no
+// mesmo formato usado em 02-analise-sintatica-ll1.md.
 func FormatTraceMarkdownTable(res TraceResult) string {
 	var b strings.Builder
 	b.WriteString("| Passo | Pilha (topo à esquerda) | Entrada Restante | Ação / Produção Aplicada |\n")
@@ -88,26 +108,35 @@ func FormatTraceMarkdownTable(res TraceResult) string {
 	return b.String()
 }
 
-// FormatExampleMarkdown gera a seção Markdown completa de um exemplo
-// (título, descrição, tabela do traço e conclusão).
-func FormatExampleMarkdown(n int, ex Example, res TraceResult) string {
-	var b strings.Builder
+// exampleHeading gera o título Markdown de um exemplo.
+func exampleHeading(n int, ex Example, accepted bool, cleaned string) string {
 	veredito := "Aceita"
-	if !ex.Valid {
+	if !accepted {
 		veredito = "Rejeitada"
 	}
-	fmt.Fprintf(&b, "### Exemplo %02d — %s: `%s` (%d caracteres)\n\n", n, veredito, ex.Input, utf8.RuneCountInString(res.Cleaned))
-	fmt.Fprintf(&b, "%s\n\n", ex.Description)
+	return fmt.Sprintf("### Exemplo %02d — %s: `%s` (%d caracteres)\n\n%s\n\n",
+		n, veredito, ex.Input, utf8.RuneCountInString(cleaned), ex.Description)
+}
+
+// expectedPhrase formata a conclusão de erro compartilhada pelos dois traços.
+func expectedPhrase(pos int, found string, expected []string) string {
+	if found == EOF {
+		return fmt.Sprintf("cadeia rejeitada na posição %d (fim da entrada); a tabela esperava %s.", pos, joinOr(expected))
+	}
+	return fmt.Sprintf("cadeia rejeitada no %dº caractere (`%s`); a tabela esperava %s.", pos, found, joinOr(expected))
+}
+
+// FormatExampleMarkdown gera a seção Markdown completa de um exemplo no traço
+// da pilha (título, descrição, tabela do traço e conclusão).
+func FormatExampleMarkdown(n int, ex Example, res TraceResult) string {
+	var b strings.Builder
+	b.WriteString(exampleHeading(n, ex, ex.Valid, res.Cleaned))
 	b.WriteString(FormatTraceMarkdownTable(res))
 	b.WriteString("\n")
 	if res.Accepted {
 		fmt.Fprintf(&b, "**Conclusão:** cadeia aceita em %d passos.\n", len(res.Steps))
-	} else if res.Found == EOF {
-		fmt.Fprintf(&b, "**Conclusão:** cadeia rejeitada na posição %d (fim da entrada); a tabela esperava %s.\n",
-			res.ErrorPos, joinOr(res.Expected))
 	} else {
-		fmt.Fprintf(&b, "**Conclusão:** cadeia rejeitada no %dº caractere (`%s`); a tabela esperava %s.\n",
-			res.ErrorPos, res.Found, joinOr(res.Expected))
+		fmt.Fprintf(&b, "**Conclusão:** %s\n", expectedPhrase(res.ErrorPos, res.Found, res.Expected))
 	}
 	return b.String()
 }

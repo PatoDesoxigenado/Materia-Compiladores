@@ -186,5 +186,189 @@ func TestDocsMatchGeneratedTrace(t *testing.T) {
 		if section := FormatExampleMarkdown(i+1, ex, res); !strings.Contains(docs, section) {
 			t.Errorf("docs/traco-parser-ll1.md desatualizado para o exemplo %d (%q); regenere com -mode traco -format markdown", i+1, ex.Input)
 		}
+		if section := TraceRecursive(ex.Input).FormatExampleMarkdown(i+1, ex); !strings.Contains(docs, section) {
+			t.Errorf("docs/traco-parser-ll1.md desatualizado (StepObserver) para o exemplo %d (%q); regenere com -mode traco -engine recursivo -format markdown", i+1, ex.Input)
+		}
+	}
+
+	cobertura := FormatCoverageMarkdown(ProductionCoverage(DefaultGrammar(), DefaultExamples()))
+	if !strings.Contains(docs, cobertura) {
+		t.Errorf("docs/traco-parser-ll1.md desatualizado na cobertura; regenere com -mode cobertura -format markdown:\n%s", cobertura)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Consumidor de StepObserver (Passo | Regra | Lookahead | Restante | Ação)
+// ---------------------------------------------------------------------------
+
+func TestObserverRecorderRecordsEvents(t *testing.T) {
+	rec := &ObserverRecorder{}
+	res := ParseWithObserver("a[c:c:c]", rec.Observer())
+	if res.Accepted || res.ErrorPos != 6 {
+		t.Fatalf("resultado inesperado: %+v", res)
+	}
+	if len(rec.Events) != 12 {
+		t.Fatalf("eventos = %d, esperado 12", len(rec.Events))
+	}
+	for i, ev := range rec.Events {
+		if ev.Index != i+1 {
+			t.Fatalf("evento %d com Index %d", i+1, ev.Index)
+		}
+	}
+
+	first, last := rec.Events[0], rec.Events[11]
+	if first.NonTerminal != "S" || first.Lookahead != "a" || first.Remaining != "a[c:c:c]$" || first.Action != "S -> a [ A ] S'" {
+		t.Errorf("primeiro evento incorreto: %+v", first)
+	}
+	if last.NonTerminal != "S" || last.Lookahead != ":" || last.Remaining != ":c]$" || !strings.HasPrefix(last.Action, "ERRO: ") {
+		t.Errorf("último evento incorreto: %+v", last)
+	}
+}
+
+func TestTraceRecursiveMatchesRecorder(t *testing.T) {
+	rec := &ObserverRecorder{}
+	res := ParseWithObserver("a[c:c][c]", rec.Observer())
+	tr := TraceRecursive("a[c:c][c]")
+	if !reflect.DeepEqual(tr.Events, rec.Events) || !reflect.DeepEqual(tr.Result, res) {
+		t.Fatal("TraceRecursive diverge de ParseWithObserver + ObserverRecorder")
+	}
+	if !tr.Result.Accepted || len(tr.Events) != 22 {
+		t.Fatalf("a[c:c][c]: accepted=%v eventos=%d, esperado aceita com 22", tr.Result.Accepted, len(tr.Events))
+	}
+	if last := tr.Events[len(tr.Events)-1]; !strings.HasPrefix(last.Action, "ACEITA") {
+		t.Errorf("último evento = %q, esperado ACEITA", last.Action)
+	}
+}
+
+func TestRecursiveTraceExamples(t *testing.T) {
+	for _, ex := range DefaultExamples() {
+		tr := TraceRecursive(ex.Input)
+		if tr.Result.Accepted != ex.Valid || tr.Result.ErrorPos != ex.ErrorPos {
+			t.Errorf("%q: accepted=%v pos=%d, esperado accepted=%v pos=%d",
+				ex.Input, tr.Result.Accepted, tr.Result.ErrorPos, ex.Valid, ex.ErrorPos)
+		}
+	}
+}
+
+func TestRecursiveTraceFormatColumns(t *testing.T) {
+	tr := TraceRecursive("a[c:c:c]")
+
+	md := tr.FormatMarkdownTable()
+	if !strings.HasPrefix(md, "| Passo | Regra | Lookahead | Restante | Ação |\n") {
+		t.Errorf("cabeçalho Markdown incorreto:\n%s", md)
+	}
+	if !strings.Contains(md, "| 01 | `S` | `a` | `a[c:c:c]$` | `S -> a [ A ] S'` |") {
+		t.Errorf("linha do passo 01 ausente:\n%s", md)
+	}
+	if !strings.Contains(md, "| 12 | `S` | `:` | `:c]$` | **ERRO:**") {
+		t.Errorf("linha de erro ausente:\n%s", md)
+	}
+
+	text := tr.FormatText()
+	header := strings.Fields(strings.Split(text, "\n")[0])
+	if !reflect.DeepEqual(header, []string{"Passo", "|", "Regra", "|", "Lookahead", "|", "Restante", "|", "Ação"}) {
+		t.Errorf("cabeçalho de texto incorreto: %v", header)
+	}
+	if got := strings.Count(text, "\n"); got != 12+2 {
+		t.Errorf("linhas = %d, esperado cabeçalho + separador + 12 passos", got)
+	}
+}
+
+// Os dois traços (pilha e recursivo) devem concordar em veredito, posição de
+// erro e sequência de produções aplicadas, em todas as cadeias de até 6 símbolos.
+func TestRecursiveTraceAgreesWithStackTrace(t *testing.T) {
+	g := DefaultGrammar()
+	alphabet := append(append([]string{}, g.Terminals...), "x")
+	var gen func(prefix string, left int)
+	gen = func(prefix string, left int) {
+		st, rt := ParseTrace(prefix), TraceRecursive(prefix)
+		if st.Accepted != rt.Result.Accepted || st.ErrorPos != rt.Result.ErrorPos {
+			t.Fatalf("divergência de veredito em %q", prefix)
+		}
+		var stackProds []string
+		for _, s := range st.Steps {
+			if s.Kind == TraceExpand {
+				stackProds = append(stackProds, s.Production.String())
+			}
+		}
+		var recProds []string
+		for _, p := range rt.AppliedProductions(g) {
+			recProds = append(recProds, p.String())
+		}
+		if !reflect.DeepEqual(stackProds, recProds) {
+			t.Fatalf("produções divergem em %q:\n pilha=%v\n recursivo=%v", prefix, stackProds, recProds)
+		}
+		if left == 0 {
+			return
+		}
+		for _, sym := range alphabet {
+			gen(prefix+sym, left-1)
+		}
+	}
+	gen("", 6)
+}
+
+// ---------------------------------------------------------------------------
+// Catálogo de exemplos (examples.go)
+// ---------------------------------------------------------------------------
+
+func TestExamplesCoverAllProductions(t *testing.T) {
+	g := DefaultGrammar()
+	if len(g.Productions) != 10 {
+		t.Fatalf("gramática com %d produções, esperado 10", len(g.Productions))
+	}
+
+	uses := ProductionCoverage(g, DefaultExamples())
+	if missing := UncoveredProductions(uses); len(missing) > 0 {
+		t.Fatalf("produções sem exemplo: %v", missing)
+	}
+
+	// As cadeias VÁLIDAS sozinhas já exercitam todas as produções.
+	var valid []Example
+	for _, ex := range DefaultExamples() {
+		if ex.Valid {
+			valid = append(valid, ex)
+		}
+	}
+	if missing := UncoveredProductions(ProductionCoverage(g, valid)); len(missing) > 0 {
+		t.Fatalf("produções não exercitadas pelas cadeias válidas: %v", missing)
+	}
+
+	// Mesma conclusão a partir do traço do descendente recursivo.
+	seen := map[string]bool{}
+	for _, ex := range DefaultExamples() {
+		for _, p := range TraceRecursive(ex.Input).AppliedProductions(g) {
+			seen[p.String()] = true
+		}
+	}
+	for _, p := range g.Productions {
+		if !seen[p.String()] {
+			t.Errorf("produção %q nunca aplicada pelo descendente recursivo nos exemplos", p)
+		}
+	}
+}
+
+func TestExamplesContainEnunciadoStrings(t *testing.T) {
+	var hasValid, hasInvalid bool
+	for _, ex := range DefaultExamples() {
+		switch {
+		case ex.Input == "a[c:c][c]" && ex.Valid:
+			hasValid = true
+		case ex.Input == "a[c:c:c]" && !ex.Valid && ex.ErrorPos == 6:
+			hasInvalid = true
+		}
+	}
+	if !hasValid || !hasInvalid {
+		t.Fatalf("catálogo sem as cadeias obrigatórias do enunciado (válida=%v, inválida=%v)", hasValid, hasInvalid)
+	}
+}
+
+func TestFormatCoverage(t *testing.T) {
+	uses := ProductionCoverage(DefaultGrammar(), DefaultExamples())
+	if !strings.Contains(FormatCoverageText(uses), "Cobertura: 10/10 produções exercitadas.") {
+		t.Error("resumo de cobertura ausente")
+	}
+	if !strings.Contains(FormatCoverageMarkdown(uses), "| `A -> S` | 02 |") {
+		t.Error("linha de A -> S ausente na tabela Markdown")
 	}
 }

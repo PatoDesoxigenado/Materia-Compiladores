@@ -194,3 +194,109 @@ func failTrace(res TraceResult, step TraceStep, pos int, expected []string, deta
 	res.Message = fmt.Sprintf("erro sintático na posição %d: %s", res.ErrorPos, detail)
 	return res
 }
+
+// ---------------------------------------------------------------------------
+// Consumidor de StepObserver — traço do analisador descendente recursivo
+// ---------------------------------------------------------------------------
+
+// ObserverRecorder é um consumidor de StepObserver: grava, em ordem, cada
+// StepEvent emitido por ParseWithObserver (aplicação de produção, match de
+// terminal, aceitação ou erro).
+type ObserverRecorder struct {
+	Events []StepEvent
+}
+
+// Observe implementa a assinatura de StepObserver.
+func (r *ObserverRecorder) Observe(ev StepEvent) {
+	r.Events = append(r.Events, ev)
+}
+
+// Observer devolve o recorder como um StepObserver pronto para uso em
+// ParseWithObserver(input, recorder.Observer()).
+func (r *ObserverRecorder) Observer() StepObserver {
+	return r.Observe
+}
+
+// RecursiveTrace é o traço completo de uma execução do descendente recursivo:
+// os eventos gravados e o resultado final do parsing.
+type RecursiveTrace struct {
+	Events []StepEvent
+	Result ParseResult
+}
+
+// TraceRecursive executa parser.ParseWithObserver com um ObserverRecorder e
+// devolve o traço passo a passo (Passo | Regra | Lookahead | Restante | Ação).
+func TraceRecursive(input string) RecursiveTrace {
+	rec := &ObserverRecorder{}
+	res := ParseWithObserver(input, rec.Observer())
+	return RecursiveTrace{Events: rec.Events, Result: res}
+}
+
+// AppliedProductions devolve as produções da gramática aplicadas, em ordem
+// (eventos cuja ação é exatamente "A -> α").
+func (t RecursiveTrace) AppliedProductions(g Grammar) []Production {
+	byText := make(map[string]Production, len(g.Productions))
+	for _, p := range g.Productions {
+		byText[p.String()] = p
+	}
+	var out []Production
+	for _, ev := range t.Events {
+		if p, ok := byText[ev.Action]; ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+var recursiveTraceHeaders = []string{"Passo", "Regra", "Lookahead", "Restante", "Ação"}
+
+// FormatText formata o traço como tabela de texto para o terminal, com as
+// colunas Passo | Regra | Lookahead | Restante | Ação.
+func (t RecursiveTrace) FormatText() string {
+	rows := make([][]string, len(t.Events))
+	for i, ev := range t.Events {
+		rows[i] = []string{fmt.Sprintf("%02d", ev.Index), ev.NonTerminal, ev.Lookahead, ev.Remaining, ev.Action}
+	}
+	return formatTextTable(recursiveTraceHeaders, rows)
+}
+
+// recursiveActionMarkdown destaca aceitação/erro e protege o restante em código.
+func recursiveActionMarkdown(action string) string {
+	switch {
+	case strings.HasPrefix(action, "ERRO: "):
+		return "**ERRO:** `" + strings.TrimPrefix(action, "ERRO: ") + "`"
+	case strings.HasPrefix(action, "ACEITA"):
+		return "**ACEITA** `" + strings.TrimSpace(strings.TrimPrefix(action, "ACEITA")) + "`"
+	default:
+		return "`" + action + "`"
+	}
+}
+
+// FormatMarkdownTable formata o traço como tabela Markdown com as colunas
+// Passo | Regra | Lookahead | Restante | Ação.
+func (t RecursiveTrace) FormatMarkdownTable() string {
+	var b strings.Builder
+	b.WriteString("| " + strings.Join(recursiveTraceHeaders, " | ") + " |\n")
+	b.WriteString("| :---: | :---: | :---: | :--- | :--- |\n")
+	for _, ev := range t.Events {
+		fmt.Fprintf(&b, "| %02d | `%s` | `%s` | `%s` | %s |\n",
+			ev.Index, ev.NonTerminal, ev.Lookahead, ev.Remaining, recursiveActionMarkdown(ev.Action))
+	}
+	return b.String()
+}
+
+// FormatExampleMarkdown gera a seção Markdown completa de um exemplo no traço
+// do descendente recursivo (título, descrição, tabela e conclusão).
+func (t RecursiveTrace) FormatExampleMarkdown(n int, ex Example) string {
+	res := t.Result
+	var b strings.Builder
+	b.WriteString(exampleHeading(n, ex, res.Accepted, strings.ReplaceAll(ex.Input, " ", "")))
+	b.WriteString(t.FormatMarkdownTable())
+	b.WriteString("\n")
+	if res.Accepted {
+		fmt.Fprintf(&b, "**Conclusão:** cadeia aceita em %d passos.\n", len(t.Events))
+	} else {
+		fmt.Fprintf(&b, "**Conclusão:** %s\n", expectedPhrase(res.ErrorPos, res.Found, res.Expected))
+	}
+	return b.String()
+}
